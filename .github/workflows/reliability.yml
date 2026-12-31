@@ -1,0 +1,116 @@
+name: Reliability lab
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore: ['README.md', 'docs/**']
+defaults:
+  run:
+    shell: bash
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Materialize initial source bundle (one time)
+        run: |
+          if [ -f igaming-source.zip ]; then
+            unzip -o igaming-source.zip
+            git rm igaming-source.zip
+            git add app charts docs gitops infra load observability scripts tests
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Materialize lab source tree'
+            git push origin main
+          fi
+  integration:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+      - name: Python integration and manifest lint
+        run: |
+          python3 -m unittest discover -s tests -v
+          helm lint charts/platform
+          terraform -chdir=infra fmt -check
+      - name: Create ephemeral Kubernetes cluster
+        run: |
+          kind create cluster --name igaming --wait 120s
+          docker build -t igaming-lab:local .
+          kind load docker-image igaming-lab:local --name igaming
+          kubectl config current-context
+      - name: Terraform provision namespace
+        run: |
+          terraform -chdir=infra init -input=false
+          terraform -chdir=infra validate
+          terraform -chdir=infra plan -input=false -out=tfplan
+          terraform -chdir=infra apply -input=false tfplan
+      - name: Helm deploy and monitoring
+        run: |
+          mkdir -p evidence
+          helm upgrade --install platform charts/platform -n igaming --wait --timeout 120s
+          helm template platform charts/platform -n igaming > evidence/rendered.yaml
+          kubectl -n igaming apply -f observability/stack.yaml
+          kubectl -n igaming rollout status deploy/prometheus --timeout=120s
+          kubectl -n igaming rollout status deploy/grafana --timeout=120s
+          kubectl -n igaming get all > evidence/cluster-before.txt
+          nohup bash scripts/forward.sh svc/gateway 8080:8080 > /tmp/gateway-forward.log 2>&1 &
+          nohup bash scripts/forward.sh svc/prometheus 9090:9090 > /tmp/prometheus-forward.log 2>&1 &
+          nohup bash scripts/forward.sh svc/grafana 3000:3000 > /tmp/grafana-forward.log 2>&1 &
+          curl --retry 20 --retry-all-errors --retry-delay 1 -fsS http://127.0.0.1:8080/api/session
+          curl --retry 20 --retry-all-errors --retry-delay 1 -fsS http://127.0.0.1:3000/api/dashboards/uid/igaming-reliability > evidence/grafana-dashboard.json
+      - name: k6 load test
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" --network host -v "$PWD/load:/load:ro" -v "$PWD/evidence:/evidence" grafana/k6:0.54.0 run --summary-export=/evidence/k6-summary.json /load/session.js | tee evidence/k6-output.txt
+          sleep 10
+          curl -fsS http://127.0.0.1:9090/api/v1/targets > evidence/prometheus-targets.json
+          curl -fsSG http://127.0.0.1:9090/api/v1/query --data-urlencode 'query=sum(rate(http_requests_total{role="gateway"}[1m]))' > evidence/request-rate.json
+          python3 -c 'import json; d=json.load(open("evidence/request-rate.json")); assert float(d["data"]["result"][0]["value"][1]) > 0'
+      - name: Incident drill
+        run: bash scripts/incident.sh
+      - name: Failed release rollback
+        run: bash scripts/rollback.sh
+      - name: GitOps sync and drift remediation (public repo)
+        if: github.event.repository.private == false
+        run: bash scripts/gitops-check.sh
+      - name: Capture actual Grafana dashboard
+        continue-on-error: true
+        run: |
+          python3 -m pip install playwright
+          python3 -m playwright install chromium
+          python3 - <<'PY'
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as p:
+              browser = p.chromium.launch(headless=True, args=['--lang=en-US'])
+              page = browser.new_page(viewport={'width': 1440, 'height': 950}, locale='en-US', timezone_id='UTC')
+              page.goto('http://127.0.0.1:3000/d/igaming-reliability?orgId=1&from=now-15m&to=now', wait_until='domcontentloaded')
+              page.get_by_text('Gateway requests/s', exact=True).first.wait_for(timeout=45000)
+              page.locator('canvas').first.wait_for(state='visible',timeout=30000)
+              page.wait_for_timeout(3000)
+              page.screenshot(path='evidence/grafana.png', full_page=True)
+              browser.close()
+          PY
+      - name: Collect diagnostics
+        if: always()
+        run: |
+          mkdir -p evidence
+          kubectl -n igaming get all -o wide > evidence/cluster-after.txt || true
+          kubectl -n igaming get events --sort-by=.lastTimestamp > evidence/events.txt || true
+          kubectl -n igaming logs deploy/prometheus --tail=100 > evidence/prometheus.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reliability-evidence
+          path: evidence/
+          retention-days: 30
