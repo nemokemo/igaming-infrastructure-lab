@@ -4,6 +4,11 @@ set -euo pipefail
 mkdir -p evidence
 exec > >(tee evidence/gitops.log) 2>&1
 kubectl create namespace argocd
+# CI uses a short-lived, read-only token for this exact repository.
+if [[ -n "${GH_GITOPS_TOKEN:-}" ]]; then
+  kubectl -n argocd create secret generic lab-repo --from-literal=type=git --from-literal=url=https://github.com/nemokemo/igaming-infrastructure-lab.git --from-literal=username=x-access-token --from-literal=password="$GH_GITOPS_TOKEN"
+  kubectl -n argocd label secret lab-repo argocd.argoproj.io/secret-type=repository
+fi
 kubectl apply --server-side --force-conflicts -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/v3.4.19/manifests/install.yaml
 kubectl -n argocd rollout status deploy/argocd-repo-server --timeout=180s
 kubectl -n argocd rollout status statefulset/argocd-application-controller --timeout=180s
