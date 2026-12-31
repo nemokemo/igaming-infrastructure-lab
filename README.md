@@ -4,6 +4,25 @@
 
 A reproducible **educational DevOps/SRE lab** for a synthetic gaming-session platform. The goal is to demonstrate infrastructure lifecycle, release safety, telemetry and recovery, not to operate a real gaming product. This is a portfolio practice project; no real bets, transactions, players or production credentials are involved.
 
+## Verified CI results — 31 Dec 2026
+
+[Passing integration run #2](https://github.com/nemokemo/igaming-infrastructure-lab/actions/runs/52960490178) · [Evidence ZIP](https://github.com/nemokemo/igaming-infrastructure-lab/actions/runs/52960490178/artifacts/18327827677)
+
+| Check | Observed result |
+|---|---|
+| Baseline (first run) | 1,097 HTTP requests; 0 errors; p95 1.04 s — missed latency threshold |
+| Revised run, 10 VUs / 20 seconds | 3,396 requests; 0 errors; p95 81.8 ms; 169.6 requests/s |
+| Single session pod removed | Redundancy and automatic replacement verified |
+| Session scaled to zero | Controlled HTTP 503; gateway health remained 200; Prometheus alert fired |
+| Recovery | HTTP 200 after restoring replicas; 2 s from detection to verified recovery in this drill |
+| Bad release | Helm rejected unready revision and restored version 1.0.0 |
+| GitOps | Argo CD Synced/Healthy; restored declared two ready replicas after manual drift |
+| Observability | Prometheus query, Grafana dashboard and screenshot captured in CI evidence |
+
+The first run surfaced real latency under connection bursts. Increasing the server's TCP accept backlog from 5 to 128 retained the original 500 ms p95 threshold and the repeat run passed. These are measurements from an ephemeral synthetic lab, not a production benchmark or customer SLA.
+
+![Grafana dashboard from actual CI run](docs/grafana.png)
+
 ## Architecture
 
 ```mermaid
