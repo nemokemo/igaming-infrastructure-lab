@@ -76,5 +76,9 @@ class Handler(BaseHTTPRequestHandler):
         record(route, status, time.monotonic() - start)
         self.respond(status, value)
 
+class LabServer(ThreadingHTTPServer):
+    # Absorb concurrent connection bursts; default backlog is only five.
+    request_queue_size = 128
+
 if __name__ == "__main__":
-    ThreadingHTTPServer(("0.0.0.0", int(os.getenv("PORT", "8080"))), Handler).serve_forever()
+    LabServer(("0.0.0.0", int(os.getenv("PORT", "8080"))), Handler).serve_forever()
