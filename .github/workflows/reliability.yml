@@ -10,32 +10,11 @@ defaults:
 permissions:
   contents: read
 jobs:
-  source:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 3
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-      - name: Materialize initial source bundle (one time)
-        run: |
-          if [ -f igaming-source.zip ]; then
-            unzip -o igaming-source.zip
-            git rm igaming-source.zip
-            git add app charts docs gitops infra load observability scripts tests
-            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Materialize lab source tree'
-            git push origin main
-          fi
   integration:
-    needs: source
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: main
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.10.5
@@ -81,8 +60,9 @@ jobs:
         run: bash scripts/incident.sh
       - name: Failed release rollback
         run: bash scripts/rollback.sh
-      - name: GitOps sync and drift remediation (public repo)
-        if: github.event.repository.private == false
+      - name: GitOps sync and drift remediation
+        env:
+          GH_GITOPS_TOKEN: ${{ github.token }}
         run: bash scripts/gitops-check.sh
       - name: Capture actual Grafana dashboard
         continue-on-error: true
