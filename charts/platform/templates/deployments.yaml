@@ -1,0 +1,75 @@
+{{- range $role := list "gateway" "session" }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $role }}
+  labels:
+    app: {{ $role }}
+spec:
+  replicas: {{ index $.Values.replicas $role }}
+  revisionHistoryLimit: 3
+  progressDeadlineSeconds: 30
+  strategy:
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: {{ $role }}
+  template:
+    metadata:
+      labels:
+        app: {{ $role }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          image: {{ $.Values.image | quote }}
+          imagePullPolicy: {{ $.Values.imagePullPolicy }}
+          env:
+            - name: ROLE
+              value: {{ $role | quote }}
+            - name: VERSION
+              value: {{ $.Values.version | quote }}
+            - name: FAIL_READY
+              value: {{ $.Values.failReady | quote }}
+            - name: SESSION_URL
+              value: http://session:8080
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 2
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+{{ toYaml $.Values.resources | indent 12 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $role }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: {{ $role }}
+{{- end }}

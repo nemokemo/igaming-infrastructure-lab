@@ -1,0 +1,14 @@
+image: igaming-lab:local
+imagePullPolicy: Never
+version: "1.0.0"
+replicas:
+  gateway: 2
+  session: 2
+failReady: "false"
+resources:
+  requests:
+    cpu: 50m
+    memory: 32Mi
+  limits:
+    cpu: 500m
+    memory: 128Mi

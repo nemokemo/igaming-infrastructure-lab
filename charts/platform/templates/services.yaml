@@ -1,0 +1,29 @@
+{{- range $role := list "gateway" "session" }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $role }}
+  labels:
+    app: {{ $role }}
+spec:
+  selector:
+    app: {{ $role }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $role }}-metrics
+spec:
+  clusterIP: None
+  selector:
+    app: {{ $role }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+{{- end }}

@@ -1,0 +1,20 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: igaming-platform
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/nemokemo/igaming-infrastructure-lab.git
+    targetRevision: main
+    path: charts/platform
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: igaming
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=false
